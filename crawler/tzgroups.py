@@ -13,17 +13,21 @@ from __future__ import annotations
 # id -> UTC cron "minute hour" (7 minutes past: GitHub delays runs at the top of the hour), matrix shards, label
 GROUPS: dict[str, dict] = {
     "eu-af": {"cron": "7 1", "shards": 7, "label": "Europe + Africa"},
-    "br": {"cron": "7 5", "shards": 1, "label": "Brazil"},
-    "na-e": {"cron": "7 7", "shards": 15, "label": "US/Canada Eastern + Atlantic"},
+    "br": {"cron": "7 5", "shards": 1, "label": "Brazil and Argentina"},
+    "na-e": {"cron": "7 7", "shards": 15, "label": "US/Canada Eastern + Colombia"},
     "na-c": {"cron": "7 8", "shards": 8, "label": "US/Canada Central"},
     "na-m": {"cron": "7 9", "shards": 3, "label": "US/Canada Mountain"},
     "na-p": {"cron": "7 10", "shards": 5, "label": "US/Canada Pacific, Alaska, Hawaii"},
+    # World wave 3 (Nov 29 2026). These crons run only after this file is on the default branch.
+    "nz": {"cron": "7 14", "shards": 1, "label": "New Zealand"},
     "au-e": {"cron": "7 16", "shards": 1, "label": "Australia east + centre"},
-    "au-w": {"cron": "7 18", "shards": 1, "label": "Western Australia"},
+    "kr": {"cron": "7 17", "shards": 1, "label": "South Korea"},
+    "au-w": {"cron": "7 18", "shards": 1, "label": "Western Australia and Singapore"},
 }
 GROUP_ORDER = list(GROUPS)
 
-EU_AF = {"FR", "GB", "DE", "BE", "CH", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG"}  # Madagascar (UTC+3) is read at 4 AM: only a few sites
+# Madagascar (UTC+3) is read at 4 AM: only a few sites. Wave 3 Europe and Guinea share this night.
+EU_AF = {"FR", "GB", "DE", "BE", "CH", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG", "IT", "NL", "PT", "IE", "LU", "GN"}
 
 US_EASTERN = {
     "Connecticut", "Delaware", "District of Columbia", "Georgia", "Maine", "Maryland", "Massachusetts",
@@ -115,8 +119,16 @@ def group_of(cc: str, region: str | None = "", lat: float | None = 0.0, lng: flo
     lat, lng = float(lat or 0.0), float(lng or 0.0)
     if cc in EU_AF:
         return "eu-af"
-    if cc == "BR":
+    if cc in {"BR", "AR"}:
         return "br"
+    if cc == "CO":
+        return "na-e"
+    if cc == "NZ":
+        return "nz"
+    if cc == "KR":
+        return "kr"
+    if cc == "SG":
+        return "au-w"
     if cc == "AU":
         return "au-w" if region == "Western Australia" or (not region and lng and lng < 129) else "au-e"
     if cc == "CA":
@@ -129,9 +141,10 @@ def group_of(cc: str, region: str | None = "", lat: float | None = 0.0, lng: flo
 def countries_of(group: str) -> list[str]:
     return {
         "eu-af": sorted(EU_AF),
-        "br": ["BR"],
-        "na-e": ["US", "CA"], "na-c": ["US", "CA"], "na-m": ["US", "CA"], "na-p": ["US", "CA"],
-        "au-e": ["AU"], "au-w": ["AU"],
+        "br": ["AR", "BR"],
+        "na-e": ["CA", "CO", "US"], "na-c": ["US", "CA"], "na-m": ["US", "CA"], "na-p": ["US", "CA"],
+        "nz": ["NZ"], "kr": ["KR"],
+        "au-e": ["AU"], "au-w": ["AU", "SG"],
     }[group]
 
 

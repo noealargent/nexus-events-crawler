@@ -21,7 +21,9 @@ from collect import record_opted_out  # noqa: E402
 
 COUNTRIES = ["FR", "US", "GB", "CA", "CH",
              # World wave 1 (Nov 2026)
-             "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG"]
+             "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
+             # World wave 3 (Nov 29 2026). Read on the next crawl only after this lands on the default branch.
+             "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG"]
 FIELDS = ("id", "slug", "name", "website", "cc", "region", "city", "lat", "lng")
 ROOT = os.path.dirname(HERE)
 
