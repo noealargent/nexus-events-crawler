@@ -27,8 +27,10 @@ from zoneinfo import ZoneInfo
 
 FILES = {"FR": "index.json", "US": "us.json", "GB": "gb.json", "CA": "ca.json", "CH": "ch.json",
          # World wave 1 (Nov 2026): the site file is created on the first merge when it does not exist yet.
-         **{cc: f"{cc.lower()}.json" for cc in ("DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG")}}
-NEW_COUNTRIES = {"DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG"}
+         **{cc: f"{cc.lower()}.json" for cc in ("DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
+                                                                "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG")}}
+NEW_COUNTRIES = {"DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
+                 "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG"}
 STRUCTURED = {"jsonld", "ics", "tribe", "gcal"}
 
 

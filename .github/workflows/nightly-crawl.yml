@@ -16,8 +16,10 @@ run-name: "Nightly crawl ${{ github.event_name == 'schedule' && github.event.sch
 #   na-c   7 8             Chicago 2:07 / 3:07
 #   na-m   7 9             Denver 2:07 / 3:07 (Phoenix 2:07)
 #   na-p   7 10            Los Angeles 2:07 / 3:07, Anchorage 1:07, Honolulu 0:07
+#   nz     7 14            Auckland 3:07 / 2:07 (NZDT / NZST)
 #   au-e   7 16            Sydney 3:07 / 2:07 (AEDT / AEST), Brisbane 2:07
-#   au-w   7 18            Perth 2:07
+#   kr     7 17            Seoul 2:07
+#   au-w   7 18            Perth 2:07, Singapore 2:07
 # Punctual trigger: the Cloudflare Worker nexus-crawl-cron dispatches each group on time (workflow_dispatch,
 # group=<id>). GitHub's own schedule below is only the fallback: it was 6-9 h late, and a scheduled run skips
 # every group whose "nightly-<group>" release is younger than 12 h or which already has a run in progress.
@@ -34,12 +36,14 @@ on:
     - cron: "7 8 * * *"
     - cron: "7 9 * * *"
     - cron: "7 10 * * *"
+    - cron: "7 14 * * *"
     - cron: "7 16 * * *"
+    - cron: "7 17 * * *"
     - cron: "7 18 * * *"
   workflow_dispatch:
     inputs:
       group:
-        description: "Time-zone group to crawl: eu-af, br, na-e, na-c, na-m, na-p, au-e, au-w, or all"
+        description: "Time-zone group to crawl: eu-af, br, na-e, na-c, na-m, na-p, nz, au-e, kr, au-w, or all"
         required: false
         default: "all"
       limit:
@@ -153,7 +157,7 @@ jobs:
           fi
           if ! python3 - "$GITHUB_OUTPUT" <<'PY'; then
           import json, os, sys
-          countries = ["FR", "US", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG"]
+          countries = ["FR", "US", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG", "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG"]
           def count(folder):
               by, total = {}, 0
               for cc in countries:

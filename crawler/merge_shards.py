@@ -22,7 +22,8 @@ from shard import shard_of  # noqa: E402
 from tzgroups import GROUPS, countries_of, group_of  # noqa: E402
 from collect import organisation_sites  # noqa: E402
 
-COUNTRIES = ["FR", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG", "US"]
+COUNTRIES = ["FR", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
+             "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG", "US"]
 
 
 def main() -> int:

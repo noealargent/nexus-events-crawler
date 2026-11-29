@@ -84,11 +84,16 @@ ALLOW_HTTP = os.environ.get("NEXUS_EVENTS_ALLOW_HTTP") == "1"   # https first; p
 COUNTRY_NAMES = {"FR": "France", "BE": "Belgique", "CH": "Suisse", "US": "United States", "CA": "Canada", "GB": "United Kingdom",
                  # World wave 1 (Nov 2026)
                  "DE": "Germany", "AU": "Australia", "BR": "Brazil", "CI": "Côte d'Ivoire", "CM": "Cameroon", "CD": "DR Congo",
-                 "SN": "Senegal", "BJ": "Benin", "TG": "Togo", "BF": "Burkina Faso", "MG": "Madagascar"}
+                 "SN": "Senegal", "BJ": "Benin", "TG": "Togo", "BF": "Burkina Faso", "MG": "Madagascar",
+                 "IT": "Italy", "NL": "Netherlands", "PT": "Portugal", "IE": "Ireland", "LU": "Luxembourg", "GN": "Guinea",
+                 "AR": "Argentina", "CO": "Colombia", "KR": "South Korea", "NZ": "New Zealand", "SG": "Singapore"}
 COUNTRY_TZ = {"FR": "Europe/Paris", "BE": "Europe/Brussels", "CH": "Europe/Zurich", "CA": "America/Toronto", "GB": "Europe/London",
               "DE": "Europe/Berlin", "AU": "Australia/Sydney", "BR": "America/Sao_Paulo", "CI": "Africa/Abidjan", "CM": "Africa/Douala",
               "CD": "Africa/Lubumbashi", "SN": "Africa/Dakar", "BJ": "Africa/Porto-Novo", "TG": "Africa/Lome", "BF": "Africa/Ouagadougou",
-              "MG": "Indian/Antananarivo"}
+              "MG": "Indian/Antananarivo",
+              "IT": "Europe/Rome", "NL": "Europe/Amsterdam", "PT": "Europe/Lisbon", "IE": "Europe/Dublin", "LU": "Europe/Luxembourg",
+              "GN": "Africa/Conakry", "AR": "America/Argentina/Buenos_Aires", "CO": "America/Bogota", "KR": "Asia/Seoul",
+              "NZ": "Pacific/Auckland", "SG": "Asia/Singapore"}
 # States / provinces that differ from the country default above.
 REGION_TZ = {
     "AU": {"Victoria": "Australia/Melbourne", "Queensland": "Australia/Brisbane", "South Australia": "Australia/Adelaide",

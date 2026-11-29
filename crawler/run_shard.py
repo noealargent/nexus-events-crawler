@@ -26,7 +26,8 @@ from tzgroups import GROUPS, countries_of  # noqa: E402
 from html_merge import run_html_shard  # noqa: E402
 from collect import today_in_denver  # noqa: E402
 
-ORDER = ["FR", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG", "US"]
+ORDER = ["FR", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
+         "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG", "US"]
 
 
 def main() -> int:
