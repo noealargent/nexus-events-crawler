@@ -26,7 +26,10 @@ run-name: "Nightly crawl ${{ github.event_name == 'schedule' && github.event.sch
 # The Nexus site job merges each release a few hours later (see .github/workflows/nexus-nightly-events.yml there).
 # Before each crawl, the refresh-sites job rebuilds sites/*.json from the live Nexus directory
 # shards (nexuschurches.com/osm/c) so churches published since the last sites commit are included.
-# If that download fails or the new list is under 90% of the committed count, the committed files are kept.
+# build_sites.py imports the importer, so this job installs requirements.txt first (beautifulsoup4).
+# If that download fails, build_sites.py fails, or the new list is under 90% of the committed count,
+# the committed files are kept. publish merges those same refreshed lists (artifact sites-refreshed),
+# not only the files in the checkout. A missing or empty sites/<CC>.json is 0 sites and does not fail the group.
 # workflow_dispatch inputs are unchanged (the Cloudflare punctual trigger depends on them).
 on:
   schedule:
@@ -119,6 +122,12 @@ jobs:
       source: ${{ steps.refresh.outputs.source }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install crawler dependencies
+        run: pip install -r requirements.txt
       - name: Rebuild site lists from live Nexus shards
         id: refresh
         run: |
@@ -157,14 +166,22 @@ jobs:
           fi
           if ! python3 - "$GITHUB_OUTPUT" <<'PY'; then
           import json, os, sys
-          countries = ["FR", "US", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG", "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG"]
+          sys.path.insert(0, "crawler")
+          from build_sites import COUNTRIES as countries
           def count(folder):
               by, total = {}, 0
               for cc in countries:
                   path = os.path.join(folder, f"{cc}.json")
-                  n = len(json.load(open(path))) if os.path.exists(path) else 0
+                  n = 0
+                  if os.path.isfile(path):
+                      data = json.load(open(path, encoding="utf-8"))
+                      n = len(data) if isinstance(data, list) else 0
                   by[cc], total = n, total + n
               return total, by
+          missing = [cc for cc in countries if not os.path.isfile(os.path.join("sites", f"{cc}.json"))]
+          if missing:
+              print("build_sites did not write: " + ", ".join(missing))
+              sys.exit(2)
           old, old_by = count("/tmp/sites-committed")
           new, new_by = count("sites")
           ratio = 0 if old == 0 else new / old
@@ -176,7 +193,7 @@ jobs:
           with open(sys.argv[1], "a", encoding="utf-8") as fh:
               fh.write("source=live\n")
           PY
-            restore "Live site list is under 90% of the committed count."
+            restore "Refreshed site list is incomplete or under 90% of the committed count."
             exit 0
           fi
       - uses: actions/upload-artifact@v4
@@ -201,9 +218,29 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sites-refreshed
-          path: sites
-      - name: Site list source
-        run: echo "Using site lists from refresh-sites (${{ needs.refresh-sites.outputs.source }})."
+          path: sites-refreshed
+      - name: Install refreshed site lists
+        run: |
+          set -euo pipefail
+          # The artifact is either flat (<CC>.json) or nested (sites/<CC>.json). Copy every
+          # json file onto sites/ so a country added by build_sites.py is visible to the crawl.
+          n=$(find sites-refreshed -name '*.json' | wc -l)
+          if [ "$n" -eq 0 ]; then
+            echo "::error::sites-refreshed artifact has no json files"
+            exit 1
+          fi
+          find sites-refreshed -name '*.json' -exec cp -f {} sites/ \;
+          echo "Using site lists from refresh-sites (${{ needs.refresh-sites.outputs.source }})."
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "crawler")
+          from tzgroups import GROUPS, countries_of
+          wanted = sorted({cc for g in GROUPS for cc in countries_of(g)})
+          missing = [cc for cc in wanted if not os.path.isfile(os.path.join("sites", f"{cc}.json"))]
+          print(f"site files present for {len(wanted) - len(missing)}/{len(wanted)} countries")
+          if missing:
+              print("::warning::No sites file for: " + ", ".join(missing) + ". Those countries are crawled as 0 sites.")
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -246,8 +283,8 @@ jobs:
           if-no-files-found: warn
 
   publish:
-    needs: [plan, crawl]
-    if: always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true'
+    needs: [plan, refresh-sites, crawl]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && needs.refresh-sites.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -261,6 +298,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sites-refreshed
+          path: sites-refreshed
+      - name: Install refreshed site lists
+        run: |
+          set -euo pipefail
+          # Same lists the crawl read. A checkout alone is missing countries that exist only
+          # after refresh-sites (KR, NZ, and the rest of world wave 3 had no committed file).
+          n=$(find sites-refreshed -name '*.json' | wc -l)
+          if [ "$n" -eq 0 ]; then
+            echo "::error::sites-refreshed artifact has no json files"
+            exit 1
+          fi
+          find sites-refreshed -name '*.json' -exec cp -f {} sites/ \;
       - uses: actions/download-artifact@v4
         with:
           pattern: shard-${{ matrix.group }}-*
