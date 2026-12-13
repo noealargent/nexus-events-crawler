@@ -5,6 +5,10 @@ Each shard owns the sites whose website host hashes to it (crawler/shard.py) and
 shard 0 owns organisation sites. For every country, the events of a site are taken
 from the shard that owns it: fresh when that shard read the site tonight, otherwise
 last night's events (the shard was seeded with them).
+
+A country file that is missing, empty, or not a list is published as 0 sites.
+That covers a country just added to a time-zone group, and a refresh that has
+not written sites/<CC>.json yet. It does not fail the group.
 """
 from __future__ import annotations
 
@@ -22,8 +26,34 @@ from shard import shard_of  # noqa: E402
 from tzgroups import GROUPS, countries_of, group_of  # noqa: E402
 from collect import organisation_sites  # noqa: E402
 
-COUNTRIES = ["FR", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
-             "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG", "US"]
+
+def country_list(group: str) -> list[str]:
+    """Countries this merge publishes. A group uses tzgroups; an ungrouped run uses every group once."""
+    if group:
+        return list(countries_of(group))
+    seen: list[str] = []
+    for name in GROUPS:
+        for cc in countries_of(name):
+            if cc not in seen:
+                seen.append(cc)
+    return seen
+
+
+def load_country_sites(sites_dir: str, cc: str) -> list:
+    """Site list for one country. Missing, unreadable, or non-list files are 0 sites."""
+    path = os.path.join(sites_dir, f"{cc}.json")
+    if not os.path.isfile(path):
+        print(f"warning: sites/{cc}.json is missing; publishing 0 sites", file=sys.stderr)
+        return []
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"warning: sites/{cc}.json could not be read ({exc}); publishing 0 sites", file=sys.stderr)
+        return []
+    if isinstance(data, list):
+        return data
+    print(f"warning: sites/{cc}.json is not a list; publishing 0 sites", file=sys.stderr)
+    return []
 
 
 def main() -> int:
@@ -32,6 +62,8 @@ def main() -> int:
     ap.add_argument("--shards", type=int, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--run-url", default="")
+    ap.add_argument("--sites-dir", default=os.path.join(ROOT, "sites"),
+                    help="directory of <CC>.json site lists (the refreshed lists in CI)")
     ap.add_argument("--group", default="", choices=[""] + list(GROUPS),
                     help="time-zone group of this run: only its sites and organisations are published")
     a = ap.parse_args()
@@ -47,14 +79,19 @@ def main() -> int:
         for org in organisation_sites(json.load(open(org_file, encoding="utf-8"))):
             if group_of(org.get("cc"), "", org.get("lat"), org.get("lng")) == a.group:
                 group_orgs[org["id"]] = org.get("cc") or ""
-    countries = [cc for cc in COUNTRIES if not a.group or cc in countries_of(a.group)]
+    countries = country_list(a.group)
     report = {"group": a.group, "generatedAt": now, "runUrl": a.run_url, "shardsExpected": a.shards,
               "shardsReceived": sorted(shard_dirs), "countries": {}}
     for cc in countries:
-        sites = json.load(open(os.path.join(ROOT, "sites", f"{cc}.json"), encoding="utf-8"))
+        sites = load_country_sites(a.sites_dir, cc)
         if a.group:  # only this time-zone group's sites: other groups' events never leave their own release
-            sites = [rec for rec in sites if group_of(cc, rec.get("region"), rec.get("lat"), rec.get("lng")) == a.group]
-        owner = {rec["id"]: shard_of(rec.get("website") or rec["id"], a.shards) for rec in sites}
+            sites = [rec for rec in sites if isinstance(rec, dict)
+                     and group_of(cc, rec.get("region"), rec.get("lat"), rec.get("lng")) == a.group]
+        owner = {}
+        for rec in sites:
+            if not isinstance(rec, dict) or not rec.get("id"):
+                continue
+            owner[rec["id"]] = shard_of(rec.get("website") or rec["id"], a.shards)
         events, seen = [], set()
         attempted = finished = refreshed = 0
         read_ok = set()

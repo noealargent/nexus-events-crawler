@@ -1,4 +1,7 @@
 name: Nightly events crawl
+# The run name carries the group, so the Cloudflare trigger (nexus-crawl-cron) and the guard below can tell
+# which group a run belongs to: "Nightly crawl eu-af" (dispatch) or "Nightly crawl 7 1 * * *" (GitHub schedule).
+run-name: "Nightly crawl ${{ github.event_name == 'schedule' && github.event.schedule || inputs.group || 'all' }}"
 
 # Reads the public event pages of every listed church website once a night, in each country's own
 # night: sites are grouped by time zone (crawler/tzgroups.py), and each group has its own cron so
@@ -17,7 +20,17 @@ name: Nightly events crawl
 #   au-e   7 16            Sydney 3:07 / 2:07 (AEDT / AEST), Brisbane 2:07
 #   kr     7 17            Seoul 2:07
 #   au-w   7 18            Perth 2:07, Singapore 2:07
+# Punctual trigger: the Cloudflare Worker nexus-crawl-cron dispatches each group on time (workflow_dispatch,
+# group=<id>). GitHub's own schedule below is only the fallback: it was 6-9 h late, and a scheduled run skips
+# every group whose "nightly-<group>" release is younger than 12 h or which already has a run in progress.
 # The Nexus site job merges each release a few hours later (see .github/workflows/nexus-nightly-events.yml there).
+# Before each crawl, the refresh-sites job rebuilds sites/*.json from the live Nexus directory
+# shards (nexuschurches.com/osm/c) so churches published since the last sites commit are included.
+# build_sites.py imports the importer, so this job installs requirements.txt first (beautifulsoup4).
+# If that download fails, build_sites.py fails, or the new list is under 90% of the committed count,
+# the committed files are kept. publish merges those same refreshed lists (artifact sites-refreshed),
+# not only the files in the checkout. A missing or empty sites/<CC>.json is 0 sites and does not fail the group.
+# workflow_dispatch inputs are unchanged (the Cloudflare punctual trigger depends on them).
 on:
   schedule:
     - cron: "7 1 * * *"
@@ -60,16 +73,139 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      skip: ${{ steps.guard.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
       - id: plan
         run: python3 crawler/tzgroups.py plan "${{ github.event.schedule || github.event.inputs.group || 'all' }}" >> "$GITHUB_OUTPUT"
+      - name: Fallback guard (scheduled runs only; skip a group already crawled by the on-time trigger)
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROUPS_JSON: ${{ steps.plan.outputs.groups }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          skip=false
+          for g in $(echo "$GROUPS_JSON" | jq -r '.[]'); do
+            cron=$(python3 -c "import sys; sys.path.insert(0,'crawler'); import tzgroups; print(tzgroups.GROUPS['$g']['cron'])")
+            # 1. Release asset of this group younger than 12 h -> the on-time trigger already crawled it tonight.
+            asset=$(gh api "repos/${{ github.repository }}/releases/tags/nightly-$g" \
+                      --jq '[.assets[] | select(.name=="nexus-events.tar.gz") | .updated_at][0] // empty' 2>/dev/null || true)
+            if [ -n "$asset" ]; then
+              age=$(( $(date -u +%s) - $(date -u -d "$asset" +%s) ))
+              if [ "$age" -lt 43200 ]; then echo "::notice::Group $g crawled $((age / 60)) min ago; this late scheduled run skips it."; skip=true; continue; fi
+            fi
+            # 2. Another run of the same group queued or in progress (e.g. dispatched on time, still crawling).
+            busy=$(gh api "repos/${{ github.repository }}/actions/workflows/nightly-crawl.yml/runs?per_page=50" \
+                     --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.status==\"queued\" or .status==\"in_progress\" or .status==\"waiting\" or .status==\"pending\")
+                            | select(.display_title==\"Nightly crawl $g\" or .display_title==\"Nightly crawl all\" or .display_title==\"Nightly crawl $cron * * *\")] | length")
+            if [ "$busy" != "0" ]; then echo "::notice::Group $g already has a run in progress; this scheduled run skips it."; skip=true; fi
+          done
+          # Every schedule fires exactly one group, so skipping one group skips the run.
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+  # Rebuild sites/*.json from the live directory so newly published churches are crawled tonight.
+  # Always succeeds: on failure or a suspiciously small list, the committed files are used instead.
+  refresh-sites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      source: ${{ steps.refresh.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install crawler dependencies
+        run: pip install -r requirements.txt
+      - name: Rebuild site lists from live Nexus shards
+        id: refresh
+        run: |
+          set -euo pipefail
+          cp -a sites /tmp/sites-committed
+          restore() {
+            echo "::warning::$1 Falling back to the committed sites/*.json."
+            rm -rf sites
+            cp -a /tmp/sites-committed sites
+            echo "source=committed" >> "$GITHUB_OUTPUT"
+          }
+          SHARDS=1024
+          if ! meta=$(curl -sSfL --retry 3 --retry-delay 1 --max-time 30 "https://nexuschurches.com/osm/meta.json"); then
+            restore "Could not fetch live meta.json."
+            exit 0
+          fi
+          # META must be an environment variable. A trailing META="$meta" is a Python
+          # argument, so os.environ['META'] raises KeyError and set -e exits before restore.
+          if ! SHARDS=$(META="$meta" python3 -c "import json,os; print(int(json.loads(os.environ['META']).get('idShards') or 1024))"); then
+            restore "Could not read idShards from live meta.json (META empty or missing)."
+            exit 0
+          fi
+          mkdir -p /tmp/osm-c
+          if ! seq 0 $((SHARDS - 1)) | xargs -P 24 -I{} curl -sSfL --retry 3 --retry-delay 1 --max-time 30 -o "/tmp/osm-c/{}.json" "https://nexuschurches.com/osm/c/{}.json"; then
+            restore "Download of live directory shards failed."
+            exit 0
+          fi
+          got=$(find /tmp/osm-c -name '*.json' | wc -l)
+          if [ "$got" -ne "$SHARDS" ]; then
+            restore "Expected $SHARDS shard files, got $got."
+            exit 0
+          fi
+          if ! python3 crawler/build_sites.py /tmp/osm-c; then
+            restore "build_sites.py failed."
+            exit 0
+          fi
+          if ! python3 - "$GITHUB_OUTPUT" <<'PY'; then
+          import json, os, sys
+          sys.path.insert(0, "crawler")
+          from build_sites import COUNTRIES as countries
+          def count(folder):
+              by, total = {}, 0
+              for cc in countries:
+                  path = os.path.join(folder, f"{cc}.json")
+                  n = 0
+                  if os.path.isfile(path):
+                      data = json.load(open(path, encoding="utf-8"))
+                      n = len(data) if isinstance(data, list) else 0
+                  by[cc], total = n, total + n
+              return total, by
+          missing = [cc for cc in countries if not os.path.isfile(os.path.join("sites", f"{cc}.json"))]
+          if missing:
+              print("build_sites did not write: " + ", ".join(missing))
+              sys.exit(2)
+          old, old_by = count("/tmp/sites-committed")
+          new, new_by = count("sites")
+          ratio = 0 if old == 0 else new / old
+          print(f"committed {old} {old_by}")
+          print(f"live {new} {new_by} ratio={ratio:.3f}")
+          if new < 0.9 * old:
+              print(f"Live list is under 90% of the committed count ({new} vs {old}).")
+              sys.exit(2)
+          with open(sys.argv[1], "a", encoding="utf-8") as fh:
+              fh.write("source=live\n")
+          PY
+            restore "Refreshed site list is incomplete or under 90% of the committed count."
+            exit 0
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sites-refreshed
+          path: sites/*.json
+          if-no-files-found: error
+          retention-days: 3
 
   crawl:
-    needs: plan
+    needs: [plan, refresh-sites]
+    if: needs.plan.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -79,6 +215,32 @@ jobs:
         include: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sites-refreshed
+          path: sites-refreshed
+      - name: Install refreshed site lists
+        run: |
+          set -euo pipefail
+          # The artifact is either flat (<CC>.json) or nested (sites/<CC>.json). Copy every
+          # json file onto sites/ so a country added by build_sites.py is visible to the crawl.
+          n=$(find sites-refreshed -name '*.json' | wc -l)
+          if [ "$n" -eq 0 ]; then
+            echo "::error::sites-refreshed artifact has no json files"
+            exit 1
+          fi
+          find sites-refreshed -name '*.json' -exec cp -f {} sites/ \;
+          echo "Using site lists from refresh-sites (${{ needs.refresh-sites.outputs.source }})."
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "crawler")
+          from tzgroups import GROUPS, countries_of
+          wanted = sorted({cc for g in GROUPS for cc in countries_of(g)})
+          missing = [cc for cc in wanted if not os.path.isfile(os.path.join("sites", f"{cc}.json"))]
+          print(f"site files present for {len(wanted) - len(missing)}/{len(wanted)} countries")
+          if missing:
+              print("::warning::No sites file for: " + ", ".join(missing) + ". Those countries are crawled as 0 sites.")
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -121,8 +283,8 @@ jobs:
           if-no-files-found: warn
 
   publish:
-    needs: [plan, crawl]
-    if: always() && needs.plan.result == 'success'
+    needs: [plan, refresh-sites, crawl]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && needs.refresh-sites.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -136,6 +298,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sites-refreshed
+          path: sites-refreshed
+      - name: Install refreshed site lists
+        run: |
+          set -euo pipefail
+          # Same lists the crawl read. A checkout alone is missing countries that exist only
+          # after refresh-sites (KR, NZ, and the rest of world wave 3 had no committed file).
+          n=$(find sites-refreshed -name '*.json' | wc -l)
+          if [ "$n" -eq 0 ]; then
+            echo "::error::sites-refreshed artifact has no json files"
+            exit 1
+          fi
+          find sites-refreshed -name '*.json' -exec cp -f {} sites/ \;
       - uses: actions/download-artifact@v4
         with:
           pattern: shard-${{ matrix.group }}-*

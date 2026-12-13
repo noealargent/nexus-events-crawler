@@ -30,6 +30,35 @@ ORDER = ["FR", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN",
          "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG", "US"]
 
 
+def order_countries(pool: list[str], order: list[str] | None = None) -> list[str]:
+    """Budget order for a set of countries.
+
+    Countries already in ORDER keep that order. A country that a group gained
+    and that is not in ORDER yet is read before US. US stays last: it is the
+    largest list and takes whatever budget is left.
+    """
+    order = ORDER if order is None else order
+    pool_set = set(pool)
+    wanted = [cc for cc in order if cc in pool_set]
+    known = set(wanted)
+    extra = [cc for cc in pool if cc not in known]
+    if "US" in wanted:
+        return [cc for cc in wanted if cc != "US"] + [cc for cc in extra if cc != "US"] + ["US"]
+    return wanted + extra
+
+
+def countries_for_run(group: str) -> list[str]:
+    if group:
+        pool = list(countries_of(group))
+    else:
+        pool = []
+        for name in GROUPS:
+            for cc in countries_of(name):
+                if cc not in pool:
+                    pool.append(cc)
+    return order_countries(pool)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--shard", type=int, required=True)
@@ -48,7 +77,7 @@ def main() -> int:
 
     wanted = [c.strip() for c in a.countries.split(",") if c.strip()]
     if not wanted:
-        wanted = [c for c in ORDER if not a.group or c in countries_of(a.group)]
+        wanted = countries_for_run(a.group)
     out_dir, log_dir = os.path.join(a.work, "out"), os.path.join(a.work, "log")
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
