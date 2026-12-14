@@ -1,0 +1,90 @@
+name: Publish events to nexuschurches.com
+# Refreshes the site's event data and deploys the Cloudflare Worker "nexus-site" from this PUBLIC repo
+# (free Actions minutes), so the private site repo needs no minutes. Logic: ci/publish-site.sh.
+# It checks out the private site repo (live branch) with a write deploy key, merges the 10 fresh
+# "nightly-<group>" releases of this repo, archives past events, runs safety checks, commits the data
+# straight to the live branch, deploys, moves the tag "nexus-live-deployed" and verifies the live site.
+#
+# Triggers: right after the last crawl of each batch (eu-af, na-p, au-w), a schedule fallback
+# (GitHub schedules can be hours late; a second run is a no-op), and manual dispatch.
+# Security: no pull_request triggers; secrets are never available to forks. Logs are public: the script
+# prints counts and statuses only. Do not add steps that print files, diffs or the environment.
+run-name: "Publish site (${{ github.event_name == 'workflow_run' && github.event.workflow_run.display_title || github.event_name }})"
+on:
+  workflow_run:
+    workflows: ["Nightly events crawl"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "45 2 * * *"
+    - cron: "45 11 * * *"
+    - cron: "45 19 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Commit the data and deploy (false = dry run)"
+        type: boolean
+        default: true
+      collect:
+        description: "Also run the site's own FR/UK/US/CA/CH collect (about 25 min)"
+        type: boolean
+        default: false
+      allow_code:
+        description: "Deploy even if the live branch has non-data commits that were never deployed (only after Noé approved them)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-site
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'noealargent/nexus-events-crawler'
+      && (github.event_name != 'workflow_run'
+          || (github.event.workflow_run.event != 'pull_request'
+              && github.event.workflow_run.head_repository.full_name == github.repository
+              && (endsWith(github.event.workflow_run.display_title, ' eu-af')
+                  || endsWith(github.event.workflow_run.display_title, ' na-p')
+                  || endsWith(github.event.workflow_run.display_title, ' au-w')
+                  || endsWith(github.event.workflow_run.display_title, ' all')
+                  || endsWith(github.event.workflow_run.display_title, ' 7 1 * * *')
+                  || endsWith(github.event.workflow_run.display_title, ' 7 10 * * *')
+                  || endsWith(github.event.workflow_run.display_title, ' 7 18 * * *'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: crawler
+          persist-credentials: false
+      - name: Check out the private site repo (live branch)
+        uses: actions/checkout@v4
+        with:
+          repository: noealargent/studiopainperdu-app
+          ref: cursor/nexus-firebase-static-demo-23e0
+          ssh-key: ${{ secrets.APP_DEPLOY_KEY }}
+          path: app
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: pip install -q requests beautifulsoup4 python-dateutil
+      - name: Refresh, commit, deploy, verify
+        env:
+          APP_DIR: ${{ github.workspace }}/app
+          CRAWLER_DIR: ${{ github.workspace }}/crawler
+          WORK: ${{ runner.temp }}/publish
+          PUBLISH: ${{ (github.event_name != 'workflow_dispatch' || inputs.publish) && '1' || '0' }}
+          FORCE_COLLECT: ${{ inputs.collect && '1' || '0' }}
+          ALLOW_CODE: ${{ inputs.allow_code && '1' || '0' }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bash crawler/ci/publish-site.sh
