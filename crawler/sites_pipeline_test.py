@@ -27,7 +27,7 @@ from tzgroups import GROUP_ORDER, GROUPS, countries_of  # noqa: E402
 
 EXPECTED = {
     "FR", "US", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
-    "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG",
+    "IT", "NL", "PT", "IE", "LU", "GN", "ES", "ZA", "AR", "CO", "KR", "NZ", "SG", "PH",
 }
 
 

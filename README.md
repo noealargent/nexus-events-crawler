@@ -1,8 +1,8 @@
 # Nexus events crawler
 
 Nightly reader of public church event pages for the Nexus directory
-([nexuschurches.com](https://nexuschurches.com)). It covers France, the United Kingdom,
-Canada, Switzerland and the United States, about 24,000 church websites a night.
+([nexuschurches.com](https://nexuschurches.com)). It covers the countries in the
+schedule below, about 24,000 church websites a night.
 
 ## What it does
 
@@ -17,7 +17,7 @@ Canada, Switzerland and the United States, about 24,000 church websites a night.
 
   | Group | Countries | UTC cron | Local time (winter / summer) |
   |---|---|---|---|
-  | `eu-af` | FR GB DE BE CH IT NL PT IE LU, CI CM CD SN BJ TG BF MG GN | 01:07 | Paris 2:07 / 3:07, London 1:07 / 2:07, Abidjan 1:07 |
+  | `eu-af` | FR GB DE BE CH IT NL PT IE LU ES, CI CM CD SN BJ TG BF MG GN ZA | 01:07 | Paris and Madrid 2:07 / 3:07, London 1:07 / 2:07, Johannesburg 3:07, Abidjan 1:07 |
   | `br` | BR, AR | 05:07 | Brasília and Buenos Aires 2:07 |
   | `na-e` | US + CA Eastern, Atlantic, CO | 07:07 | New York 2:07 / 3:07, Bogotá 2:07 |
   | `na-c` | US + CA Central | 08:07 | Chicago 2:07 / 3:07 |
@@ -26,7 +26,7 @@ Canada, Switzerland and the United States, about 24,000 church websites a night.
   | `nz` | NZ | 14:07 | Auckland 3:07 (NZDT) / 2:07 (NZST) |
   | `au-e` | AU east + centre | 16:07 | Sydney 3:07 (AEDT) / 2:07 (AEST) |
   | `kr` | KR | 17:07 | Seoul 2:07 |
-  | `au-w` | AU Western Australia, SG | 18:07 | Perth 2:07, Singapore 2:07 |
+  | `au-w` | AU Western Australia, SG, PH | 18:07 | Perth, Singapore and Manila 2:07 |
 
 - Politeness (`crawler/import_events.py`): an identifiable User-Agent
   (`NexusEventsBot`, see https://nexuschurches.com/annuaire/evenements/robot). It honours robots.txt,

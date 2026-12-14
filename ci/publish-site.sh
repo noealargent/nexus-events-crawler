@@ -39,14 +39,21 @@ SHALLOW=$(git rev-parse --is-shallow-repository)
 fetch_ref() { if [ "$SHALLOW" = true ]; then git fetch -q --depth=1 origin "$@"; else git fetch -q origin "$@"; fi; }
 
 DATA_PATHS="public/events docs/events-archive"
-FILES="public/events/index.json public/events/us.json public/events/gb.json public/events/ca.json public/events/ch.json public/events/de.json public/events/be.json public/events/au.json public/events/br.json public/events/ci.json public/events/cm.json public/events/cd.json public/events/sn.json public/events/bj.json public/events/tg.json public/events/bf.json public/events/mg.json public/events/manual-events.json docs/events-archive/expired.json docs/events-archive/last-run.json docs/events-archive/coverage.json docs/events-archive/public-crawl.json"
+# Every public/events/*.json is committed, including a country file the merge
+# just created (es.json, za.json, ph.json, …) and manifest.json when the site
+# writes it. The archive files below are the ones this script refreshes.
 
 refresh_data() {
   fetch_ref "+refs/heads/$LIVE:refs/remotes/origin/$LIVE"
   git checkout -q -f --detach "origin/$LIVE"
   git clean -fdq -- public docs
   need_fallback=0; merged=0
-  for group in eu-af br na-e na-c na-m na-p nz au-e kr au-w; do
+  # Same group list as the nightly crawl (crawler/tzgroups.py). A new group is merged
+  # without editing this script.
+  GROUP_LIST=$(python3 -c 'import os,sys; sys.path.insert(0, os.path.join(os.environ["CRAWLER_DIR"], "crawler")); import tzgroups; print(" ".join(tzgroups.GROUP_ORDER))')
+  n_groups=0
+  for group in $GROUP_LIST; do
+    n_groups=$((n_groups + 1))
     dir="$WORK/public-crawl-$group"; rm -rf "$dir"; mkdir -p "$dir"
     downloaded=0
     if gh release download "nightly-$group" --repo noealargent/nexus-events-crawler -p nexus-events.tar.gz -D "$dir" >/dev/null 2>&1 \
@@ -70,7 +77,7 @@ PY
     echo "::warning::Group $group not merged (downloaded=$downloaded)."
     if [ "$covers" -eq 1 ]; then need_fallback=1; fi
   done
-  echo "Public crawls merged: $merged/10"
+  echo "Public crawls merged: $merged/$n_groups"
   [ -f docs/events-archive/public-crawl.json ] || echo '{"merged": false}' > docs/events-archive/public-crawl.json
   if [ -n "${HTTP_CACHE_STATE:-}" ] && [ -f "$HTTP_CACHE_STATE" ]; then cp "$HTTP_CACHE_STATE" docs/events-archive/http-cache.json; fi
   collect=--no-collect; secs=600
@@ -111,12 +118,14 @@ PY
 COMMITTED=0
 for attempt in 1 2 3; do
   refresh_data
-  extra=""
-  for f in public/events/it.json public/events/nl.json public/events/pt.json public/events/ie.json public/events/lu.json public/events/gn.json public/events/ar.json public/events/co.json public/events/kr.json public/events/nz.json public/events/sg.json; do
-    if [ -f "$f" ]; then extra="$extra $f"; fi
-  done
-  # shellcheck disable=SC2086
-  git add $FILES $extra
+  shopt -s nullglob
+  event_files=(public/events/*.json)
+  shopt -u nullglob
+  git add -- "${event_files[@]}" \
+    docs/events-archive/expired.json \
+    docs/events-archive/last-run.json \
+    docs/events-archive/coverage.json \
+    docs/events-archive/public-crawl.json
   if git diff --cached --quiet; then echo "No event data changes."; break; fi
   # Ignore runs that only touch timestamps (top-level updatedAt/generatedAt) or last-run.json.
   if git diff --cached --name-only | python3 -c '

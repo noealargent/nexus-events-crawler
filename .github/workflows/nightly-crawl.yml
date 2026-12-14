@@ -10,7 +10,7 @@ run-name: "Nightly crawl ${{ github.event_name == 'schedule' && github.event.sch
 # No secrets are used: the only token is the automatic GITHUB_TOKEN, with write access only in the publish job.
 #
 #   group  UTC cron (m h)  local time (winter / summer)
-#   eu-af  7 1             Paris 2:07 / 3:07, London 1:07 / 2:07, Abidjan 1:07, Kinshasa 2:07
+#   eu-af  7 1             Paris and Madrid 2:07 / 3:07, London 1:07 / 2:07, Johannesburg 3:07, Abidjan 1:07, Kinshasa 2:07
 #   br     7 5             Brasilia 2:07
 #   na-e   7 7             New York 2:07 / 3:07
 #   na-c   7 8             Chicago 2:07 / 3:07
@@ -19,7 +19,7 @@ run-name: "Nightly crawl ${{ github.event_name == 'schedule' && github.event.sch
 #   nz     7 14            Auckland 3:07 / 2:07 (NZDT / NZST)
 #   au-e   7 16            Sydney 3:07 / 2:07 (AEDT / AEST), Brisbane 2:07
 #   kr     7 17            Seoul 2:07
-#   au-w   7 18            Perth 2:07, Singapore 2:07
+#   au-w   7 18            Perth 2:07, Singapore 2:07, Manila 2:07
 # Punctual trigger: the Cloudflare Worker nexus-crawl-cron dispatches each group on time (workflow_dispatch,
 # group=<id>). GitHub's own schedule below is only the fallback: it was 6-9 h late, and a scheduled run skips
 # every group whose "nightly-<group>" release is younger than 12 h or which already has a run in progress.

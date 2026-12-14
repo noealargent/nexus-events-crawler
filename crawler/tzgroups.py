@@ -22,12 +22,15 @@ GROUPS: dict[str, dict] = {
     "nz": {"cron": "7 14", "shards": 1, "label": "New Zealand"},
     "au-e": {"cron": "7 16", "shards": 1, "label": "Australia east + centre"},
     "kr": {"cron": "7 17", "shards": 1, "label": "South Korea"},
-    "au-w": {"cron": "7 18", "shards": 1, "label": "Western Australia and Singapore"},
+    # Philippines is UTC+8 year-round, the same night as Perth and Singapore, so it
+    # shares this group. Publish already runs after au-w (last crawl of wave 3).
+    "au-w": {"cron": "7 18", "shards": 1, "label": "Western Australia, Singapore and the Philippines"},
 }
 GROUP_ORDER = list(GROUPS)
 
-# Madagascar (UTC+3) is read at 4 AM: only a few sites. Wave 3 Europe and Guinea share this night.
-EU_AF = {"FR", "GB", "DE", "BE", "CH", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG", "IT", "NL", "PT", "IE", "LU", "GN"}
+# Madagascar (UTC+3) is read at 4 AM: only a few sites. Spain matches Paris (CET/CEST).
+# South Africa (UTC+2, no DST) is 3:07, inside the 2-4 AM window. Wave 3 Europe and Guinea share this night.
+EU_AF = {"FR", "GB", "DE", "BE", "CH", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG", "IT", "NL", "PT", "IE", "LU", "GN", "ES", "ZA"}
 
 US_EASTERN = {
     "Connecticut", "Delaware", "District of Columbia", "Georgia", "Maine", "Maryland", "Massachusetts",
@@ -127,7 +130,7 @@ def group_of(cc: str, region: str | None = "", lat: float | None = 0.0, lng: flo
         return "nz"
     if cc == "KR":
         return "kr"
-    if cc == "SG":
+    if cc in {"SG", "PH"}:
         return "au-w"
     if cc == "AU":
         return "au-w" if region == "Western Australia" or (not region and lng and lng < 129) else "au-e"
@@ -144,7 +147,7 @@ def countries_of(group: str) -> list[str]:
         "br": ["AR", "BR"],
         "na-e": ["CA", "CO", "US"], "na-c": ["US", "CA"], "na-m": ["US", "CA"], "na-p": ["US", "CA"],
         "nz": ["NZ"], "kr": ["KR"],
-        "au-e": ["AU"], "au-w": ["AU", "SG"],
+        "au-e": ["AU"], "au-w": ["AU", "PH", "SG"],
     }[group]
 
 

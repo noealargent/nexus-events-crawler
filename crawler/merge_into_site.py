@@ -6,7 +6,7 @@ Run from the private site repo:
       --summary docs/events-archive/public-crawl.json
 
 For every church the crawl read successfully (readIds), structured events (jsonld, ics,
-tribe, gcal, feed-*) in the site file are replaced by the crawl's events. Other
+tribe, gcal, squarespace, feed-*) in the site file are replaced by the crawl's events. Other
 rows are kept: churches not in the crawl, HTML-agenda rows, manual rows. A
 country is skipped (site file untouched) when the crawl is older than --max-age-hours,
 incomplete, or would shrink that country's current events by more than --max-shrink.
@@ -23,15 +23,35 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 from zoneinfo import ZoneInfo
 
-FILES = {"FR": "index.json", "US": "us.json", "GB": "gb.json", "CA": "ca.json", "CH": "ch.json",
-         # World wave 1 (Nov 2026): the site file is created on the first merge when it does not exist yet.
-         **{cc: f"{cc.lower()}.json" for cc in ("DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
-                                                                "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG")}}
-NEW_COUNTRIES = {"DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
-                 "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG"}
-STRUCTURED = {"jsonld", "ics", "tribe", "gcal"}
+# France, the US, Britain, Canada and Switzerland keep the filenames the site has
+# always used. Every other country is <cc>.json, taken from the crawl release
+# (ES.json -> es.json). A new country file is created on the first merge. No list
+# of country codes to edit.
+LEGACY_SITE_FILES = {"FR": "index.json", "US": "us.json", "GB": "gb.json", "CA": "ca.json", "CH": "ch.json"}
+STRUCTURED = {"jsonld", "ics", "tribe", "gcal", "squarespace"}
+_CC_FILE = re.compile(r"^[A-Z]{2}\.json$")
+
+
+def crawl_countries(crawl_dir: str) -> list[str]:
+    """Country codes that have a crawl file, legacy names first, then A–Z."""
+    codes = []
+    try:
+        names = os.listdir(crawl_dir)
+    except OSError:
+        return []
+    for name in names:
+        if _CC_FILE.match(name):
+            codes.append(name[:2])
+    legacy = [cc for cc in LEGACY_SITE_FILES if cc in codes]
+    rest = sorted(cc for cc in codes if cc not in LEGACY_SITE_FILES)
+    return legacy + rest
+
+
+def site_filename(cc: str) -> str:
+    return LEGACY_SITE_FILES.get(cc, f"{cc.lower()}.json")
 
 
 def structured(source: str) -> bool:
@@ -82,9 +102,12 @@ def main() -> int:
     if stamp and stamp == last:
         print(json.dumps({"skipped": "already-merged", "group": group, "crawl": stamp}))
         return 0
-    for cc, name in FILES.items():
+    for cc in crawl_countries(a.crawl):
+        name = site_filename(cc)
         crawl_path, site_path = os.path.join(a.crawl, f"{cc}.json"), os.path.join(a.site, name)
-        if cc in NEW_COUNTRIES and os.path.exists(crawl_path) and not os.path.exists(site_path) and os.path.isdir(a.site):
+        # Legacy files (index.json, us.json, …) are part of the site. Any other
+        # country is created here the first night it is crawled.
+        if cc not in LEGACY_SITE_FILES and os.path.exists(crawl_path) and not os.path.exists(site_path) and os.path.isdir(a.site):
             with open(site_path, "w", encoding="utf-8") as fh:
                 json.dump({"updatedAt": "", "horizonDays": 60, "counts": {"total": 0}, "events": []}, fh, ensure_ascii=False, indent=1)
                 fh.write("\n")

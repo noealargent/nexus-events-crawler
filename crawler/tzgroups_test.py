@@ -16,8 +16,10 @@ cases = [
     ("AU", "Victoria", -37.8, 145.0, "au-e"), ("AU", "Western Australia", -31.9, 115.9, "au-w"),
     ("IT", "Lazio", 41.9, 12.5, "eu-af"), ("NL", "", 52.37, 4.9, "eu-af"), ("PT", "", 38.72, -9.14, "eu-af"),
     ("IE", "", 53.35, -6.26, "eu-af"), ("LU", "", 49.61, 6.13, "eu-af"), ("GN", "", 9.5, -13.7, "eu-af"),
+    ("ES", "Cataluña", 41.39, 2.17, "eu-af"), ("ZA", "Gauteng", -26.2, 28.04, "eu-af"),
     ("AR", "", -34.6, -58.4, "br"), ("CO", "", 4.71, -74.07, "na-e"),
     ("KR", "", 37.57, 126.98, "kr"), ("NZ", "", -36.85, 174.76, "nz"), ("SG", "", 1.35, 103.82, "au-w"),
+    ("PH", "Metro Manila", 14.6, 121.0, "au-w"),
 ]
 for cc, region, lat, lng, want in cases:
     assert group_of(cc, region, lat, lng) == want, (cc, region, group_of(cc, region, lat, lng), want)
