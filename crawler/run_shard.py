@@ -27,7 +27,7 @@ from html_merge import run_html_shard  # noqa: E402
 from collect import today_in_denver  # noqa: E402
 
 ORDER = ["FR", "GB", "CA", "CH", "DE", "BE", "AU", "BR", "CI", "CM", "CD", "SN", "BJ", "TG", "BF", "MG",
-         "IT", "NL", "PT", "IE", "LU", "GN", "AR", "CO", "KR", "NZ", "SG", "US"]
+         "IT", "NL", "PT", "IE", "LU", "GN", "ES", "ZA", "AR", "CO", "KR", "NZ", "SG", "PH", "US"]
 
 
 def order_countries(pool: list[str], order: list[str] | None = None) -> list[str]:

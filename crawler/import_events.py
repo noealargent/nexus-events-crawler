@@ -6,7 +6,11 @@ Structured data only, never free-text scraping:
   * iCalendar feeds (.ics / webcal) linked by the site itself, RRULE series expanded over the horizon,
   * the WordPress « The Events Calendar » REST feed (/wp-json/tribe/events/v1/events),
   * public Google Calendar embeds on the church site (iframe src or Pretty Google Calendar ids),
-    fetched as the public ICS export only — never a /private- secret address,
+    fetched as the public ICS export only — never a /private- secret address; every public
+    calendar id on one embed is read, up to two,
+  * a ChurchSuite calendar embedded by the church, read only as that account's public
+    /ical/embed.ics feed (events the church marked "Show in Embed"),
+  * a Squarespace events collection, read as that page's own ?format=json "upcoming" list,
   * agenda links a claimed church pasted in its dashboard with its consent (ICS, Google Calendar, Church Center).
 
 Politeness and opt-outs:
@@ -49,7 +53,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib import robotparser
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo
 
 import requests
@@ -86,14 +90,16 @@ COUNTRY_NAMES = {"FR": "France", "BE": "Belgique", "CH": "Suisse", "US": "United
                  "DE": "Germany", "AU": "Australia", "BR": "Brazil", "CI": "Côte d'Ivoire", "CM": "Cameroon", "CD": "DR Congo",
                  "SN": "Senegal", "BJ": "Benin", "TG": "Togo", "BF": "Burkina Faso", "MG": "Madagascar",
                  "IT": "Italy", "NL": "Netherlands", "PT": "Portugal", "IE": "Ireland", "LU": "Luxembourg", "GN": "Guinea",
-                 "AR": "Argentina", "CO": "Colombia", "KR": "South Korea", "NZ": "New Zealand", "SG": "Singapore"}
+                 "AR": "Argentina", "CO": "Colombia", "KR": "South Korea", "NZ": "New Zealand", "SG": "Singapore",
+                 "ES": "Spain", "ZA": "South Africa", "PH": "Philippines"}
 COUNTRY_TZ = {"FR": "Europe/Paris", "BE": "Europe/Brussels", "CH": "Europe/Zurich", "CA": "America/Toronto", "GB": "Europe/London",
               "DE": "Europe/Berlin", "AU": "Australia/Sydney", "BR": "America/Sao_Paulo", "CI": "Africa/Abidjan", "CM": "Africa/Douala",
               "CD": "Africa/Lubumbashi", "SN": "Africa/Dakar", "BJ": "Africa/Porto-Novo", "TG": "Africa/Lome", "BF": "Africa/Ouagadougou",
               "MG": "Indian/Antananarivo",
               "IT": "Europe/Rome", "NL": "Europe/Amsterdam", "PT": "Europe/Lisbon", "IE": "Europe/Dublin", "LU": "Europe/Luxembourg",
               "GN": "Africa/Conakry", "AR": "America/Argentina/Buenos_Aires", "CO": "America/Bogota", "KR": "Asia/Seoul",
-              "NZ": "Pacific/Auckland", "SG": "Asia/Singapore"}
+              "NZ": "Pacific/Auckland", "SG": "Asia/Singapore",
+              "ES": "Europe/Madrid", "ZA": "Africa/Johannesburg", "PH": "Asia/Manila"}
 # States / provinces that differ from the country default above.
 REGION_TZ = {
     "AU": {"Victoria": "Australia/Melbourne", "Queensland": "Australia/Brisbane", "South Australia": "Australia/Adelaide",
@@ -805,20 +811,65 @@ ICS_RX = re.compile(r"(?:webcal://[^\"'\s<>]+|https://[^\"'\s<>]+\.ics(?:\?[^\"'
 TRIBE_RX = re.compile(r"tribe-events|/wp-json/tribe/events", re.I)
 GCAL_RX = re.compile(r"calendar\.google\.com/calendar/", re.I)
 CHURCHCENTER_RX = re.compile(r"[a-z0-9-]+\.churchcenter\.com", re.I)
-AGENDA_RX = re.compile(r"agenda|[ée]v[ée]nement|calendrier|\bevents?\b|programme|activit[ée]s|rendez-vous", re.I)
+# Spanish, Portuguese, English and Afrikaans listing words, plus the French ones.
+# "eventos" is not "events", and "calendario" is not "calendrier".
+AGENDA_RX = re.compile(
+    r"agenda|[ée]v[ée]nement|calendrier|\bcalendar\b|calend[aá]rio|kalender|"
+    r"\bevents?\b|\beventos?\b|programme|programa(?:ção|cion)|activit|"
+    r"what'?s\s+on|whats-on|gebeure|rendez-vous",
+    re.I,
+)
+AGENDA_LISTING = re.compile(
+    r"(?:^|/)(?:events?|eventos?|calendar|calend[aá]rio|calendrier|agenda|whats-on|upcoming(?:-?events)?)(?:/|$)",
+    re.I,
+)
+AGENDA_SKIP = re.compile(r"add to calendar|a[nñ]adir al calendario|adicionar ao calend[aá]rio|subscribe|webcal", re.I)
 
 
-def find_agenda(soup, base: str):
+def agenda_candidates(soup, base: str) -> list[str]:
+    """Same-host agenda links, best first. A listing path wins over an incidental mention."""
     host = urlparse(base).netloc.replace("www.", "")
-    for a in soup.find_all("a", href=True):
+    ranked = []
+    seen = set()
+    for index, a in enumerate(soup.find_all("a", href=True)):
         url = urljoin(base, a["href"]).split("#")[0]
         if urlparse(url).netloc.replace("www.", "") != host:
             continue
-        text = a.get_text(" ", strip=True)[:60]
-        if (AGENDA_RX.search(text) or AGENDA_RX.search(urlparse(url).path)) and not re.search(r"\.(pdf|jpe?g|png|ics|docx?)$", url, re.I):
-            if url.rstrip("/") != base.rstrip("/"):
-                return url
-    return None
+        if url.rstrip("/") == base.rstrip("/") or url in seen:
+            continue
+        if re.search(r"\.(pdf|jpe?g|png|ics|docx?)$", url, re.I) or GCAL_RX.search(url):
+            continue
+        text = a.get_text(" ", strip=True)[:80]
+        path = urlparse(url).path or ""
+        if not (AGENDA_RX.search(text) or AGENDA_RX.search(path)):
+            continue
+        score = 0
+        if AGENDA_LISTING.search(path):
+            score += 5
+        if AGENDA_RX.search(text):
+            score += 2
+        if AGENDA_SKIP.search(text) or AGENDA_SKIP.search(path):
+            score -= 4
+        seen.add(url)
+        ranked.append((-score, index, url))
+    ranked.sort()
+    return [url for _, _, url in ranked]
+
+
+def find_agenda(soup, base: str):
+    """The one agenda link a crawl follows first."""
+    found = agenda_candidates(soup, base)
+    return found[0] if found else None
+
+
+def page_has_feed(html: str) -> bool:
+    """True when the page already exposes a feed this crawler can read."""
+    text = html or ""
+    if GCAL_RX.search(text) or ICS_RX.search(text) or TRIBE_RX.search(text) or SQUARESPACE_EVENTS_RX.search(text):
+        return True
+    if churchsuite_embed_ics(text):
+        return True
+    return bool(re.search(r'"@type"\s*:\s*"?(?:[^"]*Event)"?', text))
 
 
 def feed_url(link: str) -> tuple[str, str] | None:
@@ -868,7 +919,21 @@ def public_google_calendar_ics(html_text: str) -> list[str]:
         found.append(url)
 
     for raw in GCAL_EMBED_RX.findall(html_text or ""):
-        parsed = feed_url(html.unescape(raw.replace("&amp;", "&")))
+        # One embed often lists several public calendars (?src=a&src=b). Read each id.
+        text = html.unescape(raw.replace("&amp;", "&").replace("&#038;", "&"))
+        srcs = re.findall(r"[?&](?:src|cid)=([^&]+)", text)
+        if srcs:
+            for src in srcs:
+                src = unquote(src).strip()
+                if not src or "/private-" in src.lower():
+                    continue
+                add(
+                    "https://calendar.google.com/calendar/ical/"
+                    + requests.utils.quote(src, safe="@.")
+                    + "/public/basic.ics"
+                )
+            continue
+        parsed = feed_url(text if text.startswith("http") else "https://" + text)
         if parsed and parsed[0] == "google":
             add(parsed[1])
     for match in PGCAL_RX.finditer(html_text or ""):
@@ -882,6 +947,78 @@ def public_google_calendar_ics(html_text: str) -> list[str]:
                 + "/public/basic.ics"
             )
     return found
+
+
+CHURCHSUITE_RX = re.compile(r"https?://([a-z0-9-]+)\.churchsuite\.(com|co\.uk)\b", re.I)
+CHURCHSUITE_SKIP = {"www", "login", "support", "api", "status", "help", "blog", "demo", "app"}
+SQUARESPACE_EVENTS_RX = re.compile(r"events-stacked|collection-type-events", re.I)
+
+
+def churchsuite_embed_ics(html_text: str) -> list[str]:
+    """Public ChurchSuite feeds for accounts embedded on the church page.
+
+    /ical/embed.ics is the feed ChurchSuite documents for website visitors. It
+    contains only events marked "Show in Embed". User-specific feeds are ignored.
+    """
+    found: list[str] = []
+    seen: set[str] = set()
+    for match in CHURCHSUITE_RX.finditer(html_text or ""):
+        account, tld = match.group(1).lower(), match.group(2).lower()
+        if account in CHURCHSUITE_SKIP:
+            continue
+        url = f"https://{account}.churchsuite.{tld}/ical/embed.ics"
+        if url not in seen:
+            seen.add(url)
+            found.append(url)
+    return found
+
+
+def squarespace_json_url(page_url: str) -> str:
+    parts = urlparse(page_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query["format"] = "json"
+    return urlunparse(parts._replace(query=urlencode(query)))
+
+
+def _epoch_to_local(value, tz: ZoneInfo):
+    """Squarespace startDate is epoch milliseconds (sometimes seconds)."""
+    if not isinstance(value, (int, float)) or value <= 0:
+        return None
+    seconds = value / 1000.0 if value > 10_000_000_000 else float(value)
+    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).astimezone(tz)
+
+
+def squarespace_events(payload, page_url: str, tz: ZoneInfo):
+    """Upcoming items from a Squarespace events collection (?format=json)."""
+    upcoming = payload.get("upcoming") if isinstance(payload, dict) else None
+    if not isinstance(upcoming, list):
+        return []
+    out = []
+    for item in upcoming:
+        if not isinstance(item, dict):
+            continue
+        title = clean(item.get("title"))
+        start = _epoch_to_local(item.get("startDate"), tz)
+        if not title or start is None:
+            continue
+        end = _epoch_to_local(item.get("endDate"), tz)
+        loc = item.get("location") if isinstance(item.get("location"), dict) else {}
+        place = ", ".join(
+            part for part in (
+                clean(loc.get("addressTitle"), 80),
+                clean(loc.get("addressLine1"), 80),
+                clean(loc.get("addressLine2"), 60),
+            ) if part
+        )
+        url = item.get("fullUrl") or ""
+        if isinstance(url, str) and url.startswith("/"):
+            url = urljoin(page_url, url)
+        out.append({
+            "title": title, "start": start, "end": end, "all_day": False, "place": place,
+            "url": url if isinstance(url, str) else "", "description": "",
+            "recurring": False, "via": "squarespace",
+        })
+    return out
 
 
 def fetch_public_google_ics(ics_url: str, tz: ZoneInfo, window, page: str, deadline: float):
@@ -977,15 +1114,26 @@ def _parse_changed_children(changed, rec, page, tz, window):
             if via not in sources:
                 sources.append(via)
             continue
-        if "json" in ctype or child.rstrip("/").endswith("/events"):
+        if "json" in ctype or child.rstrip("/").endswith("/events") or "format=json" in child:
             try:
-                got = [dict(e, page=page) for e in tribe_events(resp.json(), tz)]
-                events += got
-                if "tribe" not in sources:
-                    sources.append("tribe")
-                continue
+                payload = resp.json()
             except Exception:
-                pass
+                payload = None
+            if isinstance(payload, dict) and isinstance(payload.get("upcoming"), list):
+                got = [dict(e, page=page) for e in squarespace_events(payload, child, tz)]
+                events += got
+                if got and "squarespace" not in sources:
+                    sources.append("squarespace")
+                continue
+            if payload is not None and ("json" in ctype or child.rstrip("/").endswith("/events")):
+                try:
+                    got = [dict(e, page=page) for e in tribe_events(payload, tz)]
+                    events += got
+                    if "tribe" not in sources:
+                        sources.append("tribe")
+                    continue
+                except Exception:
+                    pass
         if "html" in ctype or "<" in text[:200]:
             soup = BeautifulSoup(text, "html.parser")
             if tdm_reserved(resp, soup):
@@ -1035,7 +1183,7 @@ def crawl_site(rec, window, optout_hosts, previous_events=None):
             return [], log
         events, sources, child_urls = _parse_changed_children(changed, rec, r.url, tz, window)
         log["sources"] = sources
-        log["keepPreviousSources"] = [name for name in ("jsonld", "ics", "tribe", "gcal") if name not in sources]
+        log["keepPreviousSources"] = [name for name in ("jsonld", "ics", "tribe", "gcal", "squarespace") if name not in sources]
         log["hasSignal"] = bool(log["sources"] or log.get("agenda"))
         return events, log
     ctype = r.headers.get("content-type", "")
@@ -1053,22 +1201,36 @@ def crawl_site(rec, window, optout_hosts, previous_events=None):
         log["status"] = "tdm-reserved"
         return [], log
     html_text = r.text
+    squarespace_page = r.url if SQUARESPACE_EVENTS_RX.search(html_text) else None
     events = [dict(e, page=r.url) for e in jsonld_events(soup, r.url, tz)]
-    agenda = find_agenda(soup, r.url)
+    agendas = agenda_candidates(soup, r.url)[:2]
+    agenda = agendas[0] if agendas else None
     log["agenda"] = bool(agenda)
-    if agenda and _remaining(deadline) >= 3:
-        r2, _ = polite_get(agenda, timeout=_remaining(deadline))
+    fetched_agendas = []
+    # One agenda page. A second listing is read only when the first has no feed,
+    # so "eventos" does not hide a calendario page that embeds the calendar.
+    for index, agenda_url in enumerate(agendas):
+        if index and page_has_feed(html_text):
+            break
+        if _remaining(deadline) < 3:
+            break
+        fetched_agendas.append(agenda_url)
+        r2, _ = polite_get(agenda_url, timeout=_remaining(deadline))
         if r2 is not None and r2.status_code == 304:
             log.setdefault("keepPreviousSources", [])
             if "jsonld" not in log["keepPreviousSources"]:
                 log["keepPreviousSources"].append("jsonld")
-        elif r2 is not None and r2.status_code < 400 and "html" in r2.headers.get("content-type", ""):
-            soup2 = BeautifulSoup(r2.text, "html.parser")
-            if tdm_reserved(r2, soup2):
-                log["status"] = "tdm-reserved"
-                return [], log
-            html_text += r2.text
-            events += [dict(e, page=r2.url) for e in jsonld_events(soup2, r2.url, tz)]
+            continue
+        if r2 is None or r2.status_code >= 400 or "html" not in r2.headers.get("content-type", ""):
+            continue
+        soup2 = BeautifulSoup(r2.text, "html.parser")
+        if tdm_reserved(r2, soup2):
+            log["status"] = "tdm-reserved"
+            return [], log
+        html_text += r2.text
+        if SQUARESPACE_EVENTS_RX.search(r2.text or ""):
+            squarespace_page = r2.url
+        events += [dict(e, page=r2.url) for e in jsonld_events(soup2, r2.url, tz)]
     if events:
         log["sources"].append("jsonld")
     # One church-hosted feed at most: the site's own .ics, else its WordPress events REST feed.
@@ -1119,11 +1281,49 @@ def crawl_site(rec, window, optout_hosts, previous_events=None):
                 events += got
                 if "gcal" not in log["sources"]:
                     log["sources"].append("gcal")
+    # ChurchSuite's public embed feed. robots.txt allows /ical/*.ics* and disallows the rest.
+    if _remaining(deadline) >= 3:
+        for ics_url in churchsuite_embed_ics(html_text)[:1]:
+            if _remaining(deadline) < 3:
+                break
+            r4, _ = polite_get(ics_url, timeout=_remaining(deadline))
+            if r4 is not None and r4.status_code == 304:
+                log.setdefault("keepPreviousSources", [])
+                if "ics" not in log["keepPreviousSources"]:
+                    log["keepPreviousSources"].append("ics")
+                if "ics" not in log["sources"]:
+                    log["sources"].append("ics")
+            elif r4 is not None and r4.status_code < 400 and "BEGIN:VCALENDAR" in (r4.text or "")[:3000]:
+                got = parse_ics(r4.text, ics_url, tz, window)
+                for event in got:
+                    event["page"] = r.url
+                if got:
+                    events += got
+                    if "ics" not in log["sources"]:
+                        log["sources"].append("ics")
+    if squarespace_page and "squarespace" not in log["sources"] and _remaining(deadline) >= 3:
+        sq_url = squarespace_json_url(squarespace_page)
+        r5, _ = polite_get(sq_url, timeout=_remaining(deadline))
+        if r5 is not None and r5.status_code == 304:
+            log.setdefault("keepPreviousSources", [])
+            if "squarespace" not in log["keepPreviousSources"]:
+                log["keepPreviousSources"].append("squarespace")
+            log["sources"].append("squarespace")
+        elif r5 is not None and r5.status_code < 400:
+            try:
+                got = [dict(e, page=r.url) for e in squarespace_events(r5.json(), squarespace_page, tz)]
+            except ValueError:
+                got = []
+            if got:
+                events += got
+                log["sources"].append("squarespace")
     child_urls = []
-    if agenda:
-        child_urls.append(agenda)
+    child_urls += fetched_agendas
     child_urls += [u for u in ICS_RX.findall(html_text) if not GCAL_RX.search(u)]
     child_urls += public_google_calendar_ics(html_text)[:2]
+    child_urls += churchsuite_embed_ics(html_text)[:1]
+    if squarespace_page:
+        child_urls.append(squarespace_json_url(squarespace_page))
     if TRIBE_RX.search(html_text):
         child_urls.append(urljoin(r.url, f"/wp-json/tribe/events/v1/events?per_page=50&start_date={window[0].date().isoformat()}"))
     if child_urls:

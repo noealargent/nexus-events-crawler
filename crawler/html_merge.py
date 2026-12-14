@@ -16,7 +16,7 @@ import sys
 from collect import still_current
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STRUCTURED_SOURCES = {"jsonld", "ics", "tribe", "gcal"}
+STRUCTURED_SOURCES = {"jsonld", "ics", "tribe", "gcal", "squarespace"}
 
 
 def is_structured_source(value: str) -> bool:

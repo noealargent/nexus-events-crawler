@@ -7,6 +7,7 @@ name: Publish events to nexuschurches.com
 #
 # Triggers: right after the last crawl of each batch (eu-af, na-p, au-w), a schedule fallback
 # (GitHub schedules can be hours late; a second run is a no-op), and manual dispatch.
+# au-w is the UTC+8 night (Perth, Singapore, Manila), so the Philippines does not add a wave.
 # Security: no pull_request triggers; secrets are never available to forks. Logs are public: the script
 # prints counts and statuses only. Do not add steps that print files, diffs or the environment.
 run-name: "Publish site (${{ github.event_name == 'workflow_run' && github.event.workflow_run.display_title || github.event_name }})"
